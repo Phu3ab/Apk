@@ -1652,9 +1652,9 @@ const COL = {
   goods: "#e0489a",
   military: "#e0502f",
 };
-// Produktion ohne Zeitalter (P_MultiAge, Event-Produktionen wie Neo Globusbrunnen) zählt farblich zu den normalen (grünen) Gebäuden; lila nur für Zeitalter-Produktion
+// Event-Produktion ohne Zeitalter (W_MultiAge, z. B. Neo Globusbrunnen) zählt farblich zu den normalen (grünen) Gebäuden; lila für Zeitalter- und P_MultiAge-Produktion
 const tcol = (t, d) =>
-  (t == "production" && d && d.e == null ? COL.residential : COL[t]) ||
+  (t == "production" && d && d.e == null && /^W_/.test(d.i) ? COL.residential : COL[t]) ||
   (/^cultural_goods/.test(t) ? COL.goods : COL.production);
 const LIGHT = new Set(["greatbuilding", "main_building", "street"]); // helle Farben: dunkle Beschriftung
 const by = {};
@@ -2593,7 +2593,9 @@ function imgFor(id) {
       const im = new Image();
       im.src = URL.createObjectURL(new Blob([await r.arrayBuffer()], { type: "image/webp" }));
       await im.decode();
-      anchorOf(im);
+      im._nw = m[3] || 0; // Zuschnittgröße im Originalmaßstab (neue Pakete); 0 = alt, dann wird auf die Grundfläche gepasst
+      im._nh = m[4] || 0;
+      anchorOf(im, by[id], D.T);
       imgC[id] = im;
     } catch {
       imgC[id] = null;
@@ -2607,7 +2609,7 @@ function imgFor(id) {
   return undefined;
 }
 // Ankerpunkt des Bildes: die unterste sichtbare Spitze (untere Ecke der Grundfläche); Bilder sind zugeschnitten, die Mitte ist daher nicht der Anker
-function anchorOf(im) {
+function anchorOf(im, it, T) {
   im._bx = null;
   im._by = 1;
   try {
@@ -2641,6 +2643,59 @@ function anchorOf(im) {
         const f = s2 / n2 / w;
         if (f > 0.15 && f < 0.85) im._bx = f;
         break;
+      }
+    }
+    // Feinanpassung: Der Boden der Bilder hat weiche Ränder, die unterste sichtbare Pixelspitze (alpha > 128) liegt dadurch etwas über der echten Spitze der Bodenraute
+    // (Bild steht dann zu tief und ragt über die Fläche hinaus). Die unteren Kanten der Raute sind im Spiel exakt 2:1 (dx = 2·dy): aus ihnen ergibt sich die Spitze
+    // als Schnittpunkt. Überstehende Teile (Dächer, Zweige) liegen außerhalb der Kante und werden durch Perzentile ausgeblendet.
+    // Nur wenn die Kanten sauber sind (Staub, Rauch, schwebende Teile liefern keine) – sonst bleibt die einfache Messung.
+    if (it && T && im._nw) {
+      const w = im.naturalWidth,
+        h = im.naturalHeight,
+        u = (T * w) / im._nw, // ein Kachel-Halbmaß in Bildpixeln
+        Dp = (it.w + it.l) * u,
+        c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const q = c.getContext("2d", { willReadFrequently: true });
+      q.drawImage(im, 0, 0);
+      const d = q.getImageData(0, 0, w, h).data,
+        row = (y) => {
+          let a = -1,
+            b = -1,
+            n = 0;
+          for (let x = 0; x < w; x++)
+            if (d[(y * w + x) * 4 + 3] > 20) {
+              if (a < 0) a = x;
+              b = x;
+              n++;
+            }
+          return n >= 2 ? [a, b] : null;
+        };
+      let yb = h - 1;
+      while (yb > 0 && !row(yb)) yb--;
+      const cl = [],
+        cr = [];
+      for (let y = Math.max(0, Math.round(yb - 0.42 * (Dp / 2))); y < yb - 2; y++) {
+        const r = row(y);
+        if (r) (cl.push(r[0] - 2 * y), cr.push(r[1] + 2 * y));
+      }
+      if (it.w + it.l >= 4 && cl.length >= 6) {
+        const pc = (a, p) => [...a].sort((x, y) => x - y)[Math.min(a.length - 1, Math.floor(p * a.length))],
+          cL = pc(cl, 0.85),
+          cR = pc(cr, 0.15),
+          tol = (3 * u) / 52,
+          inl =
+            (cl.filter((v) => Math.abs(v - cL) <= tol).length / cl.length +
+              cr.filter((v) => Math.abs(v - cR) <= tol).length / cr.length) /
+            2,
+          yt = (cR - cL) / 4,
+          xt = (cR + cL) / 2,
+          ex = it.w / (it.w + it.l);
+        if (inl >= 0.55 && Math.abs(xt - (w / 2 + (ex - 0.5) * Dp)) <= 0.15 * u && Math.abs(yt - (yb + 1)) <= 0.4 * u) {
+          im._by = yt / h;
+          im._bx = xt / w;
+        }
       }
     }
   } catch {}
@@ -2737,8 +2792,12 @@ function draw3d() {
     const im = imgFor(d.i);
     if (im) {
       // Breite = Breite der Grundfläche; untere Spitze des Bildes auf die vordere Ecke (bei w≠l liegt sie nicht in der Mitte: w/(w+l) von links)
-      const iw = (it.w + it.l) * hw,
-        ih = (iw * im.naturalHeight) / im.naturalWidth,
+      // Neue Pakete: alle Bilder im gleichen Maßstab wie im Spiel (hw = halbe Kachelbreite = T Originalpixel); sonst auf die Grundfläche passen
+      const tw = (window.DET && window.DET.T) || 0,
+        nat = tw && im._nw ? (im._nw * hw) / tw : 0,
+        useN = nat >= (it.w + it.l) * hw * 0.45 && nat <= (it.w + it.l) * hw * 3,
+        iw = useN ? nat : (it.w + it.l) * hw,
+        ih = useN ? (im._nh * hw) / tw : (iw * im.naturalHeight) / im.naturalWidth,
         ex = it.w / (it.w + it.l),
         bx = im._bx != null && Math.abs(im._bx - ex) < 0.2 ? im._bx : ex;
       cx.globalAlpha = on[k] ? 1 : 0.55;
@@ -2763,7 +2822,7 @@ $("v3").onclick = () => {
   drag = null;
   plan = null;
   touchMode();
-  $("st").textContent = tl(view3 && tool != "hand" ? "map.view3Only" : "tool." + tool);
+  $("st").textContent = view3 && tool != "hand" ? tl("map.view3Only") : tl("tool." + tool);
   draw();
 };
 </script><script>
@@ -3217,7 +3276,7 @@ function setTool(t) {
   if (t == "build" && sel && sel.t == "street") sel = null;
   touchMode();
   document.querySelectorAll("#top [data-t]").forEach((b) => b.classList.toggle("on", b.dataset.t == t));
-  $("st").textContent = tl(view3 && t != "hand" ? "map.view3Only" : "tool." + t);
+  $("st").textContent = view3 && t != "hand" ? tl("map.view3Only") : tl("tool." + t);
   palette();
 }
 document.querySelectorAll("#top [data-t]").forEach((b) => (b.onclick = () => setTool(b.dataset.t)));
