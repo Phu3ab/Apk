@@ -2693,7 +2693,8 @@ function anchorOf(im, it, T) {
           xt = (cR + cL) / 2,
           ex = it.w / (it.w + it.l);
         if (inl >= 0.55 && Math.abs(xt - (w / 2 + (ex - 0.5) * Dp)) <= 0.15 * u && Math.abs(yt - (yb + 1)) <= 0.4 * u) {
-          im._by = yt / h;
+          // Die sichtbare Bodenraute ist durch den weichen Rand etwas kleiner als die Fläche und sollte mittig darauf liegen (nicht mit der vorderen Spitze bündig): ~0,12 Kachel-Halbmaß nach oben
+          im._by = (yt + 0.12 * u) / h;
           im._bx = xt / w;
         }
       }
@@ -2786,10 +2787,11 @@ function draw3d() {
       L = P(it.x, it.y + it.l);
     const col = tcol(d.t, d);
     if (d.t == "street") return poly3([T, R, Bo, L], shade3(col, on[k] ? 1 : 0.6), "rgba(0,0,0,.3)");
-    cx.globalAlpha = on[k] ? 0.55 : 0.3;
+    const im = imgFor(d.i);
+    // Mit Bild nur ein ganz schwacher Farbhauch: die Bodenfläche der Bilder ist kleiner/unregelmäßiger als die Fläche (Inseln, weiche Ränder), die Farbfläche würde daneben sichtbar
+    cx.globalAlpha = im ? (on[k] ? 0.16 : 0.1) : on[k] ? 0.55 : 0.3;
     poly3([T, R, Bo, L], on[k] ? col : "#4b4e56", null); // Grundfläche in der Typfarbe (wie im Spiel), durchsichtig
     cx.globalAlpha = 1;
-    const im = imgFor(d.i);
     if (im) {
       // Breite = Breite der Grundfläche; untere Spitze des Bildes auf die vordere Ecke (bei w≠l liegt sie nicht in der Mitte: w/(w+l) von links)
       // Neue Pakete: alle Bilder im gleichen Maßstab wie im Spiel (hw = halbe Kachelbreite = T Originalpixel); sonst auf die Grundfläche passen
