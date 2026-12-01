@@ -2674,6 +2674,7 @@ function anchorOf(im, it, T) {
         };
       let yb = h - 1;
       while (yb > 0 && !row(yb)) yb--;
+      let tipY = im._by * h;
       const cl = [],
         cr = [];
       for (let y = Math.max(0, Math.round(yb - 0.42 * (Dp / 2))); y < yb - 2; y++) {
@@ -2693,10 +2694,24 @@ function anchorOf(im, it, T) {
           xt = (cR + cL) / 2,
           ex = it.w / (it.w + it.l);
         if (inl >= 0.55 && Math.abs(xt - (w / 2 + (ex - 0.5) * Dp)) <= 0.15 * u && Math.abs(yt - (yb + 1)) <= 0.4 * u) {
-          // Die sichtbare Bodenraute ist durch den weichen Rand etwas kleiner als die Fläche und sollte mittig darauf liegen (nicht mit der vorderen Spitze bündig): ~0,12 Kachel-Halbmaß nach oben
-          im._by = (yt + 0.12 * u) / h;
+          tipY = yt;
           im._bx = xt / w;
         }
+      }
+      // Die sichtbare Bodenraute ist durch den weichen Rand (und bei manchen Bildern absichtlich) etwas kleiner als die Gebäudefläche und soll mittig darauf liegen,
+      // nicht mit der vorderen Spitze bündig (sonst bleibt hinten Luft und vorn ragt es an die Kante). Breite der Bodenraute auf halber Höhe messen:
+      // Überstehende Teile machen sie größer und damit die Korrektur kleiner (vorsichtig). Nur für Bilder mit echter Bodenraute (≥ 80 % der Flächenbreite).
+      if (it.w + it.l >= 4) {
+        const ym = tipY - Dp / 4;
+        let lo = w,
+          hi = -1;
+        for (let y = Math.max(0, Math.round(ym - 0.03 * Dp)); y <= Math.min(h - 1, Math.round(ym + 0.03 * Dp)); y++) {
+          const r = row(y);
+          if (r) ((lo = Math.min(lo, r[0])), (hi = Math.max(hi, r[1])));
+        }
+        const wg = hi - lo;
+        if (hi >= 0 && wg >= 0.8 * Dp) im._by = (tipY + Math.min(Math.max((Dp - wg) / 4, 0), 0.4 * u)) / h;
+        else im._by = tipY / h;
       }
     }
   } catch {}
